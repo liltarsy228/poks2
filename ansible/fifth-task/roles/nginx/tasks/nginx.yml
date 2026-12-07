@@ -4,10 +4,15 @@
       - nginx
     state: present
 
-- name: Set proxy-config file
+- name: Set proxy-config file conf.d
   ansible.builtin.template:
     src: templates/proxy.conf
     dest: /etc/nginx/conf.d/
+
+- name: Set proxy-config file conf.d
+  ansible.builtin.template:
+    src: templates/proxy.conf
+    dest: /etc/nginx/sites-enabled.d/
 
 - name: Ensure local web root exists
   ansible.builtin.file:
