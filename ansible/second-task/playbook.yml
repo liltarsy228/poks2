@@ -3,6 +3,6 @@
   hosts: base
   become: true
   become_method: sudo
-  become_user: user
+  become_user: sudo
   roles:
     - base
