@@ -1,0 +1,8 @@
+- name: Install atop, btop and configure hosts
+  hosts: all
+  hosts: base
+  become: true
+  become_method: sudo
+  become_user: user
+  roles:
+    - base
