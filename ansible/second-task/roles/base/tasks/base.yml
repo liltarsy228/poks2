@@ -6,9 +6,3 @@
     state: present
   become: true
 
-- name: Добавление записи в /etc/hosts
-  ansible.builtin.lineinfile:
-    path: /etc/hosts
-    line: "172.28.X.1 mynewsite.aitu"
-    state: present
-  become: true
