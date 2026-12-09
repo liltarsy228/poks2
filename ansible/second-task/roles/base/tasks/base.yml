@@ -6,14 +6,6 @@
     state: present
   become: true
 
-- name: Проверка повышения привилегий
-  ansible.builtin.command: whoami
-  become: true
-  register: whoami_result
-
-- name: Вывод текущего пользователя
-  ansible.builtin.debug:
-    var: whoami_result.stdout
     
 - name: Добавление записи в /etc/hosts
   ansible.builtin.lineinfile:
