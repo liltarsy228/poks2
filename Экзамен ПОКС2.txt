@@ -1,0 +1,209 @@
+Если кто-то устал переписывать все в консоль проксмокса, то вот: https://gist.github.com/amunchet/4cfaf0274f3d238946f9f8f94fa9ee02
+Это js скрипт для https://www.tampermonkey.net/index.php?ext=dhdg&updated=true&version=5.5.0
+
+1. Ставите расширение https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo
+2. В  chrome://extensions включаете режим разработчика (1 скрин)
+3. В свойствах расширения разрешаете пользовательские сккрипты
+4. С гита https://gist.github.com/amunchet/4cfaf0274f3d238946f9f8f94fa9ee02 нажимаете RAW - он перекидывает в расширение, добавляете скрипт и ВУАЛЯ, можете через ПКМ в VNC вставлять текст
+
+
+Экзамен
+
+root 123
+user 123
+Домен aitu.corp
+Сервер 1: srv-1.aitu.corp, 172.28.X.5
+Сервер 2: aitu.corp, 172.28.X.10
+Внутрення сеть: 172.28.X.0/24 (адаптируется во время экзамена)
+ 
+Задание 1. Настройка сети
+1) Установка имен с помощью hostnamectl (на 1 сервере – srv-1, на втором – srv-2):
+hostnamectl set-hostname srv-1.aitu.corp
+hostnamectl set-hostname srv-2.aitu.corp
+2) установка ip адресов и DNS:
+а. Если Network Manager
+- проверить статус службы NetworkManager :
+systemctl status NetworkManager
+- если служба выключена, то перейдите на вариант Б
+- если служба активна, то установите пакет nmtui для настройки:
+apt-get install NetworkManager-tui
+- С помощью nmtui, на каждом сервере, для внутреннего интерфейса задайте параметры:
+Configuration: manual
+Address: 172.28.X.X/24
+DNS servers: 172.28.X.X (адрес srv-1, он будет в будущем контроллером домена)
+Search domains: aitu.corp
+- Активируйте внутренний интерфейс
+б. Если не NetworkManager
+- В файле конфигурации внутреннего интерфейса (например, /etc/net/ifaces/enp0s7/options) указать BOOTPROTO=static – на каждом сервере:
+BOOTPROTO=static
+TYPE=eth
+NM_CONTROLLED=no
+DISABLED=no
+CONFIG_WIRELESS=no
+SYSTEMD_BOOTPROTO=dhcp4
+CONFIG_IPV4=yes
+SYSTEMD_CONTROLLED=no
+ONBOOT=yes
+CONFIG_IPV6=no
+
+- На каждом сервере установить статический IP для внутреннего интерфейса (в данном примере srv-1 = .5, srv-2 = .10) через файл ipv4address:
+echo 172.28.5.5/24 > /etc/net/ifaces/enp0s7/ipv4address
+echo 172.28.5.10/24 > /etc/net/ifaces/enp0s7/ipv4address
+- На каждом сервере установите адрес DNS сервера на внутреннем интерфейсе (адрес = IP srv-1, т.к. он будет контроллером домена) ПРИМЕР:
+echo nameserver 172.28.5.5 > /etc/net/ifaces/enp0s7/resolv.conf
+- Указать на каждом сервере службе resolvconf использовать DNS контроллера домена и домен для поиска для внутреннего интерфейса. Для этого в файле /etc/resolvconf.conf добавить/отредактировать следующие параметры:
+interface_order='lo lo[0-9]* lo.* enp0s7'
+search_domains=aitu.corp
+- Перезагрузить resolv службу:
+resolvconf -u
+- Не меняйте шлюз по умолчанию – его вы получаете по DHCP на внешнем интерфейсе.
+ 
+Задание 2. Ansible base
+0) На каждом сервере, в файл /etc/hosts, для задания 2 с Ansible необходимо внести соответствия имени – внутреннего IP (до поднятия Samba)
+echo 172.28.X.5 srv-1.aitu.corp >> /etc/hosts
+echo 172.28.X.10 srv-2.aitu.corp >> /etc/hosts
+Действия от пользователя root на srv-1:
+1) На srv-1 установить ansible:
+apt-get update && apt-get install ansible -y
+Действия от пользователя user на srv-1:
+2) НЕ ОТ ROOT, ROOT нельзя SHH. На srv-1, от пользователя, от чьего имени будут выполняться в последующем ansible-плейбуки, необходимо сгенерировать ssh-ключ и передать его на сервера-клиенты (на сам srv-1 и srv-2):
+su - user
+ssh-keygen
+ssh-copy-id user@srv-1.aitu.corp
+ssh-copy-id user@srv-2.aitu.corp
+Действия от пользователя root на srv-1 и srv-2:
+3) На каждой машине необходимо выдать права на sudo без пароля для пользователя user (от которого будут выполняться плейбуки):
+gpasswd -a user wheel
+echo 'user ALL=(ALL:ALL) NOPASSWD: ALL' |  tee /etc/sudoers.d/user
+Действия от пользователя root на srv-1:
+4) Установить git:
+apt install git
+Действия от пользователя user  на srv-1:
+5) Скопируйте репозиторий с заданием:
+git clone https://github.com/liltarsy228/poks2
+cd poks2/ansible
+6) В файле inventory.ini необходимо поменять в [base] – имена всех машин (те, которые прописаны в /etc/hosts), пример:
+[base]
+srv-1.aitu.corp
+srv-2.aitu.corp
+7) В файле second-task/roles/base/tasks/base.yml изменить "172.28.X.5 mynewsite.aitu" на реальный IP srv-1. 
+8) Выполнить playbook от имени пользователя, ключи от которого перекинуты в шаге 2:
+ansible-playbook -i inventory.ini second-task/playbook.yml
+ 
+Задание 3. Samba Domain
+Действия от пользователя root на srv-1:
+1) Установка пакета task-samba-dc:
+apt-get install task-samba-dc
+2) Остановить конфликтующие службы, если такие есть:
+for service in smb nmb krb5kdc slapd bind; do \
+systemctl disable $service; \
+systemctl stop $service; \
+done
+3) Необходимо очистить базы и конфигурацию Samba:
+rm -f /etc/samba/smb.conf
+rm -rf /var/lib/samba
+rm -rf /var/cache/samba
+mkdir -p /var/lib/samba/sysvol
+4) Создание контроллера домена aitu.corp с паролем администратора @itu.c0rp:
+samba-tool domain provision \
+ --realm=aitu.corp \
+ --domain=aitu \
+ --adminpass='@itu.c0rp' \
+ --dns-backend=SAMBA_INTERNAL \
+ --option="dns forwarder=8.8.8.8" \
+ --server-role=dc
+5) Изменение DNS сервера на контроллере домена:
+echo "name_servers=127.0.0.1" >> /erc/resolvconf.conf
+6) Обновление адресов DNS серверов:
+resolvconf -u
+7) Запуск службы samba:
+systemctl enable --now samba
+8) Настройка Kerberos. Необходимо привести файл /etc/krb5.conf к следующему виду:
+includedir /etc/krb5.conf.d/
+
+[logging]
+# default = FILE:/var/log/krb5libs.log
+# kdc = FILE:/var/log/krb5kdc.log
+# admin_server = FILE:/var/log/kadmind.log
+
+[libdefaults]
+ dns_lookup_kdc = true
+ dns_lookup_realm = false
+ ticket_lifetime = 24h
+ renew_lifetime = 7d
+ forwardable = true
+ rdns = false
+ default_realm = AITU.CORP
+# default_ccache_name = KEYRING:persistent:%{uid}
+
+[realms]
+AITU.CORP = {
+  default_domain = AITU.CORP
+}
+
+[domain_realm]
+srv-1 = TEST.ALT
+9) Проверка работоспособности домена (во второй команде пароль, установленный на шаге 4):
+samba-tool domain info 127.0.0.1
+smbclient -L localhost -U administrator
+
+Ввод srv-2 в домен. Действия от пользователя root на srv-2:
+1) Установить пакет task-auth-ad-sssd и все его зависимости:
+apt-get install task-auth-ad-sssd
+2) Проверить, что в файле /etc/resolv.conf присутствует адрес контроллера домена (ip srv-1) и суффикс домена (aitu.corp), иначе – смотрите Задание 1:
+cat /etc/resolv.conf
+3) Введите машину в домен (aitu.corp полное имя домена, aitu – Realm):
+system-auth write ad aitu.corp srv-2 aitu 'administrator' '@itu.c0rp'
+4) Перезагрузите рабочую станцию
+Действия от пользователя root на srv-1:
+1) Создайте администратора с полными правами (XX – ваш вариант):
+samba-tool user create adminXX
+samba-tool group addmembers "Domain Admins" adminXX
+2) Создайте обычного пользователя (XX – ваш вариант) от имени созданного администратора:
+samba-tool user create userXX -H ldap://127.0.0.1 -U 'adminXX'
+Действия на srv-2:
+1) После перезагрузки srv-2 зайдите в созданную учетную запись доменного пользователя userXX:
+
+ 
+ 
+Задание 4. Nginx Docker
+Действия от пользователя root на srv-2:
+1) Установите Docker:
+apt-get install docker-engine
+2) Запустите службу Docker:
+systemctl enable --now docker
+3) Установите git:
+apt-get install git
+4) Склонируйте репозиторий с github:
+git clone https://github.com/liltarsy228/poks2.git
+5) Перейдите в poks2/docker:
+cd pok2/docker
+5) В файле index.html измените №XX – site на ваш вариант.
+6) Запустите сборку образа:
+docker built -t nginx-site .
+7) Запустите контейнер:
+docker run -d --name nginx-site -p 80:80 nginx-site
+8) Проверьте что контейнер запущен успешно:
+docker ps
+ 
+ 
+Задание 5. Nginx Proxy
+Действия от пользователя user на srv-1:
+1) Склонируйте репозиторий с github:
+git clone https://github.com/liltarsy228/poks2.git
+2) Перейдите в poks2/ansible
+cd poks2/ansible
+3) В файле inventory.ini, группе [nginx-proxy] укажите IP-адрес (или DNS-имя)  сервера srv-1 - на нем будет установлен Nginx в роли proxy. Пример:
+[nginx-proxy] 
+srv-1.aitu.corp
+4) В файле fifth-task/playbook.yml проверьте параметры:
+    real_dns_name: "srv-1.aitu.corp" (dns srv-1)
+    srv2_host: "srv-2.aitu.corp" (dns srv-2)
+5) Находясь в poks2/ansible выполните playbook от пользователя, чьи SSH-ключи были скопированы на серверы в «Задание 2. Ansible base» - шаг 2:
+ansible-playbook -i inventory.ini fifth-task/playbook.yml
+6) Проверьте работоспособность Nginx Proxy:
+- Проверка проксирования (в выводе должнен быть №X – site):
+curl http://mynewsite.aitu
+- Проверка локального сайта (в выводе должнен быть №X – proxy):
+curl http://srv-1.aitu.corp
+
